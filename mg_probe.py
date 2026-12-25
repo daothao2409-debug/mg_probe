@@ -1,144 +1,165 @@
 #!/usr/bin/env python3
-"""mg_probe.py v3.9 — ConfigurationFiles + mobile/Library direct file reads"""
-import errno, os
+"""mg_probe.py v4.0 — parse readable plists + enumerate PublicInfo"""
+import errno, os, plistlib
 
-CF_CANDIDATES = [
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/ConfigurationProfiles/ConfigurationFiles",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.configurationprofiles/Library/Caches",
-    "/private/var/mobile/Library/ConfigurationProfiles",
-    "/private/var/mobile/Library/ConfigurationProfiles/ConfigurationFiles",
-    "/private/var/db/ConfigurationProfiles",
-    "/private/var/db/ConfigurationProfiles/Store",
-    "/private/var/db/ConfigurationProfiles/Settings",
-    "/private/var/db/ConfigurationProfiles/Store/ConfigurationProfiles",
+DIRS = [
+    "/private/var/mobile/Library/UserConfigurationProfiles",
+    "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo",
+    "/private/var/mobile/Library/UserConfigurationProfiles/PrivateInfo",
+    "/private/var/mobile/Library/Preferences",
+    "/private/var/mobile/Library",
 ]
 
-MG_FILES = [
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestalt.cache.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/com.apple.MobileGestaltOverrides.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/com.apple.MobileGestalt.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/MobileGestalt.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/com.apple.MobileGestaltOverrides.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/overrides.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/default.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/config.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/state.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/Configuration.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/Capabilities.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/MobileGestaltCapabilities.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches/ConfigurationFiles/.com.apple.mobilegestalt.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Preferences/com.apple.MobileGestalt.plist",
-    "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Preferences/com.apple.mobilegestaltcache.plist",
-]
-
-LIBRARY_FILES = [
+FILES_TO_DUMP = [
     "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist",
+    "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist",
+]
+
+PUBLICINFO_GUESSES = [
+    "PublicEffectiveUserSettings.plist",
+    "PublicEffectiveUserSettings2.plist",
+    "PublicEffectiveUserSettingsAlt.plist",
+    "PublicInfo.plist",
+    "PublicRestrictions.plist",
+    "PublicPasscodePolicy.plist",
+    "PublicWiFiSettings.plist",
+    "PublicVPNSettings.plist",
+    "PublicCalendarSettings.plist",
+    "PublicEmailSettings.plist",
+    "PublicExchangeSettings.plist",
+    "PublicLDAPSettings.plist",
+    "PublicCardDAVSettings.plist",
+    "PublicCertificates.plist",
+    "PublicCertPayload.plist",
+    "PublicPayloadManifest.plist",
+    "PublicPayloads.plist",
+    "PublicSettings.plist",
+    "PublicAccounts.plist",
+    "PublicRestrictions.plist",
+    "PublicTrust.plist",
+    "PublicRootCerts.plist",
+    "PublicWiFiNetworks.plist",
+    "PublicEffectiveUserSettings.plist.bak",
+    "PublicEffectiveUserSettings.cached.plist",
+    "PublicEffectiveUserSettings.default.plist",
+    ".PublicEffectiveUserSettings.plist",
+    "effectiveUserSettings.plist",
+    "EffectiveUserSettings.plist",
+    "EffectiveUserSettingsPublic.plist",
+]
+
+OTHER_READABLE_GUESSES = [
+    "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist.bak",
     "/private/var/mobile/Library/Preferences/com.apple.Preferences.plist",
     "/private/var/mobile/Library/Preferences/com.apple.springboard.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.mobilegestalt.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.wifi.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.MobileSMS.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.Safari.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.AppStore.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.Accounts.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.commcenter.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.imagent.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.identityservicesd.plist",
-    "/private/var/mobile/Library/Caches/com.apple.SpringBoard/Cache.db",
-    "/private/var/mobile/Library/Caches/com.apple.mobilegestaltcache.plist",
-    "/private/var/mobile/Library/Caches/com.apple.Preferences/com.apple.Preferences.plist",
-    "/private/var/mobile/Library/Caches/com.apple.spotlight/Index.plist",
-    "/private/var/mobile/Library/Caches/lsd/com.apple.lsd.mapdb",
-    "/private/var/mobile/Library/SpringBoard/IconState.plist",
-    "/private/var/mobile/Library/SpringBoard/applicationstate.db",
-    "/private/var/mobile/Library/SMS/sms.db",
-    "/private/var/mobile/Library/AddressBook/AddressBook.sqlitedb",
-    "/private/var/mobile/Library/Calendar/Calendar.sqlitedb",
-    "/private/var/mobile/Library/Notes/notes.sqlite",
-    "/private/var/mobile/Library/Cookies/Cookies.binarycookies",
-    "/private/var/mobile/Library/Accounts/Accounts3.sqlite",
-    "/private/var/mobile/Library/Accounts/Accounts3.sqlite-shm",
-    "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist",
-    "/private/var/mobile/Library/UserConfigurationProfiles/EffectiveUserSettings.plist",
+    "/private/var/mobile/Library/Preferences/com.apple.Accessibility.plist",
+    "/private/var/mobile/Library/Preferences/com.apple.MobileGestalt.plist",
+    "/private/var/mobile/Library/Preferences/com.apple.mobileactivationd.plist",
+    "/private/var/mobile/Library/Preferences/com.apple.MobileDevice.plist",
+    "/private/var/mobile/Library/Preferences/com.apple.MobileContainerManager.plist",
+    "/private/var/mobile/Library/Preferences/ManagedPreferences.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/.GlobalPreferences.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.springboard.plist",
+    "/private/var/mobile/Library/ManagedPreferences/com.apple.springboard.plist",
+    "/private/var/mobile/Library/ManagedPreferences/.GlobalPreferences.plist",
 ]
 
 
-def probe(path):
+def dump_plist(path, max_show=120, max_bytes=200000):
+    """Read and parse plist; print structure."""
     try:
-        st = os.stat(path)
-        size = st.st_size
-        is_dir = os.path.isdir(path)
-    except OSError as e:
-        return (False, -1, False, False, e.errno)
-    if is_dir:
-        try:
-            entries = sorted(os.listdir(path))
-            return (True, size, True, True, entries)
-        except OSError as e:
-            return (True, size, True, False, e.errno)
-    try:
+        size = os.path.getsize(path)
         with open(path, "rb") as f:
-            data = f.read(64)
-        return (True, size, False, True, data)
+            data = f.read(max_bytes)
     except OSError as e:
-        return (True, size, False, False, e.errno)
+        print("  ERR errno=%d  %s" % (e.errno, path), flush=True)
+        return None
+    print("  OK size=%d  %s" % (size, path), flush=True)
+    if size > max_bytes:
+        print("  (truncated to %d bytes — actual %d)" % (max_bytes, size), flush=True)
+
+    try:
+        pl = plistlib.loads(data)
+    except Exception as e:
+        print("  parse fail: %r" % (e,), flush=True)
+        return None
+
+    if not isinstance(pl, dict):
+        print("  top-level: %s (%r)" % (type(pl).__name__, pl), flush=True)
+        return pl
+
+    print("  top keys: %d" % len(pl), flush=True)
+    keys = sorted(pl.keys())
+    for i, k in enumerate(keys[:max_show]):
+        v = pl[k]
+        s = repr(v)
+        if len(s) > 100:
+            s = s[:100] + "..."
+        print("    %-50s = %s" % (k, s), flush=True)
+    if len(keys) > max_show:
+        print("    ... (%d more keys)" % (len(keys) - max_show), flush=True)
+    return pl
 
 
 print("=" * 72, flush=True)
-print("v3.9 — ConfigurationFiles + mobile/Library enumeration", flush=True)
+print("v4.0 — parse readable plists + enumerate PublicInfo", flush=True)
 print("=" * 72, flush=True)
 
-print("\n[1] ConfigurationFiles candidates", flush=True)
-for p in CF_CANDIDATES:
-    ok, sz, is_dir, rok, info = probe(p)
-    if not ok:
-        print("  STAT-ERR %3d  %s" % (info, p), flush=True)
-    elif is_dir and not rok:
-        print("  STAT-OK  DIR  size=%-7d LIST-ERR %d  %s" % (sz, info, p), flush=True)
-    elif is_dir and rok:
-        print("  LIST-OK  DIR  size=%-7d entries=%d  %s" % (sz, len(info), p), flush=True)
-        for e in info[:30]:
-            print("      - %s" % e, flush=True)
-    else:
-        if rok:
-            print("  READ-OK  FILE size=%-7d %s" % (sz, p), flush=True)
-            print("      first 64: %r" % info, flush=True)
-        else:
-            print("  STAT-OK  FILE size=%-7d READ-ERR %d  %s" % (sz, info, p), flush=True)
+print("\n[A] Directory listing attempts", flush=True)
+for d in DIRS:
+    try:
+        st = os.stat(d)
+        is_d = os.path.isdir(d)
+        if not is_d:
+            print("  NOT-DIR  %s" % d, flush=True)
+            continue
+        try:
+            entries = sorted(os.listdir(d))
+            print("  ★LIST-OK  %s  (%d entries)" % (d, len(entries)), flush=True)
+            for e in entries[:50]:
+                print("      - %s" % e, flush=True)
+            if len(entries) > 50:
+                print("      ... (%d more)" % (len(entries) - 50), flush=True)
+        except OSError as e:
+            print("  LIST-ERR %d  %s" % (e.errno, d), flush=True)
+    except OSError as e:
+        print("  STAT-ERR %d  %s" % (e.errno, d), flush=True)
 
-print("\n[2] MG cache files", flush=True)
-for p in MG_FILES:
-    ok, sz, is_dir, rok, info = probe(p)
-    base = os.path.basename(p)
-    parent = os.path.basename(os.path.dirname(p))
-    tag = "%s/%s" % (parent, base)
-    if not ok:
-        print("  STAT-ERR %3d  %s" % (info, tag), flush=True)
-    elif is_dir:
-        print("  DIR   LIST-%s  %s" % ("OK" if rok else "ERR %d" % info, tag), flush=True)
-    else:
-        if rok:
-            print("  READ-OK  size=%-7d %s" % (sz, tag), flush=True)
-            print("      bytes: %r" % info[:32], flush=True)
-        else:
-            print("  READ-ERR %3d  size=%-7d %s" % (info, sz, tag), flush=True)
+print("\n[B] Dump readable plists (full parse)", flush=True)
+print("\n>>> .GlobalPreferences.plist", flush=True)
+dump_plist("/private/var/mobile/Library/Preferences/.GlobalPreferences.plist")
 
-print("\n[3] mobile/Library direct file reads", flush=True)
-for p in LIBRARY_FILES:
-    ok, sz, is_dir, rok, info = probe(p)
-    if not ok:
-        print("  STAT-ERR %3d  %s" % (info, p), flush=True)
-    elif is_dir:
-        print("  DIR   LIST-%s  size=%-7d %s" % ("OK" if rok else "ERR %d" % info, sz, p), flush=True)
-    else:
-        if rok:
-            print("  READ-OK  size=%-7d %s" % (sz, p), flush=True)
-            print("      bytes: %r" % info[:32], flush=True)
-        else:
-            print("  READ-ERR %3d  size=%-7d %s" % (info, sz, p), flush=True)
+print("\n>>> PublicEffectiveUserSettings.plist", flush=True)
+dump_plist("/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist")
+
+print("\n[C] PublicInfo guesses", flush=True)
+base = "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo"
+for name in PUBLICINFO_GUESSES:
+    p = os.path.join(base, name)
+    try:
+        st = os.stat(p)
+        print("  HIT  size=%-8d %s" % (st.st_size, name), flush=True)
+        try:
+            with open(p, "rb") as f:
+                head = f.read(32)
+            print("      head: %r" % head, flush=True)
+        except OSError as e:
+            print("      READ-ERR %d" % e.errno, flush=True)
+    except OSError:
+        pass  # miss — silent
+
+print("\n[D] Other readable path guesses", flush=True)
+for p in OTHER_READABLE_GUESSES:
+    try:
+        st = os.stat(p)
+        print("  HIT  size=%-8d %s" % (st.st_size, p), flush=True)
+        try:
+            with open(p, "rb") as f:
+                head = f.read(16)
+            print("      head: %r" % head, flush=True)
+        except OSError as e:
+            print("      READ-ERR %d" % e.errno, flush=True)
+    except OSError:
+        pass
 
 print("\n=== DONE ===", flush=True)
