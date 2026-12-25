@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mg_probe.py v3.1 — fork-isolated probe for mobile/Library + ConfigurationFiles"""
+"""mg_probe.py v3.2 — subprocess-isolated probe for mobile/Library + ConfigurationFiles"""
 import ctypes, errno, os, sys
 
 LIB = "/private/var/mobile/Library"
@@ -137,7 +137,7 @@ def main_probe():
         if p and "/Data/Application/" in p and app_cls is None:
             app_cls, app_path = k, p
 
-    stage(3, "class 12..20 (may crash, but forked)")
+    stage(3, "class 12..20 (risky, isolated in child)")
     for k in range(12, 21):
         p, t, e = q(k)
         print("  class=%2d tok=%d %s %s" % (k, len(t) if t else 0, p, e or ""), flush=True)
@@ -155,7 +155,7 @@ def main_probe():
             p, t, e = q(7, groups=["group.libterm"], part=part, flags=flags)
             print("  part=%d flags=%s tok=%d %s" % (part, hex(flags), len(t) if t else 0, p), flush=True)
 
-    stage(6, "part 5..7 (risky, forked)")
+    stage(6, "part 5..7 (risky, isolated in child)")
     for part in range(5, 8):
         for flags in [0x900000001, 0x8100000000]:
             p, t, e = q(7, groups=["group.libterm"], part=part, flags=flags)
@@ -226,37 +226,43 @@ def main_probe():
     print("\n=== PROBE COMPLETE ===", flush=True)
 
 
-def main():
-    if not hasattr(os, 'fork'):
-        print("[!] no fork, running directly (risky)", flush=True)
-        main_probe()
-        return
-    print("=" * 60, flush=True)
-    print("v3.1 probe (fork-isolated)", flush=True)
-    print("=" * 60, flush=True)
-    pid = os.fork()
-    if pid == 0:
+if __name__ == "__main__":
+    if "--child" in sys.argv:
         try:
             main_probe()
-            os._exit(0)
+            sys.exit(0)
         except BaseException as e:
             print("[CHILD] exception: %r" % (e,), flush=True)
-            os._exit(1)
-    _, status = os.waitpid(pid, 0)
-    if os.WIFSIGNALED(status):
-        sig = os.WTERMSIG(status)
-        names = {11: "SIGSEGV", 10: "SIGBUS", 6: "SIGABRT", 9: "SIGKILL", 4: "SIGILL"}
-        print("\n[PARENT] child crashed: signal %d (%s)" % (sig, names.get(sig, "?")), flush=True)
-        print("[PARENT] check last STAGE printed — that's where it crashed", flush=True)
-    elif os.WIFEXITED(status):
-        code = os.WEXITSTATUS(status)
-        if code == 0:
-            print("\n[PARENT] child exited cleanly", flush=True)
+            sys.exit(1)
+
+    print("=" * 60, flush=True)
+    print("v3.2 probe (subprocess-isolated)", flush=True)
+    print("=" * 60, flush=True)
+
+    rc = None
+    try:
+        import subprocess
+        rc = subprocess.call([sys.executable, "-u", __file__, "--child"])
+    except Exception as e:
+        print("[PARENT] subprocess failed: %r" % (e,), flush=True)
+        print("[PARENT] trying os.system fallback...", flush=True)
+        rc2 = os.system("%s -u %s --child" % (sys.executable, __file__))
+        if os.WIFSIGNALED(rc2):
+            rc = -os.WTERMSIG(rc2)
+        elif os.WIFEXITED(rc2):
+            rc = os.WEXITSTATUS(rc2)
         else:
-            print("\n[PARENT] child exited code=%d" % code, flush=True)
+            rc = rc2
+
+    if rc is None:
+        print("\n[PARENT] no exit status obtained", flush=True)
+    elif rc < 0:
+        sig = -rc
+        names = {11: "SIGSEGV", 10: "SIGBUS", 6: "SIGABRT", 9: "SIGKILL",
+                 4: "SIGILL", 8: "SIGFPE", 5: "SIGTRAP", 13: "SIGPIPE"}
+        print("\n[PARENT] child killed by signal %d (%s)" % (sig, names.get(sig, "?")), flush=True)
+        print("[PARENT] check LAST STAGE printed above — that's where it crashed", flush=True)
+    elif rc == 0:
+        print("\n[PARENT] child exited cleanly", flush=True)
     else:
-        print("\n[PARENT] child unknown status=%d" % status, flush=True)
-
-
-if __name__ == "__main__":
-    main()
+        print("\n[PARENT] child exited code=%d" % rc, flush=True)
