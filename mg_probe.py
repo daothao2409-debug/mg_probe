@@ -1,165 +1,157 @@
 #!/usr/bin/env python3
-"""mg_probe.py v4.0 — parse readable plists + enumerate PublicInfo"""
+"""mg_probe.py v4.1 — read all PublicInfo files + deep parse + MDM paths"""
 import errno, os, plistlib
 
-DIRS = [
-    "/private/var/mobile/Library/UserConfigurationProfiles",
-    "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo",
-    "/private/var/mobile/Library/UserConfigurationProfiles/PrivateInfo",
-    "/private/var/mobile/Library/Preferences",
-    "/private/var/mobile/Library",
-]
-
-FILES_TO_DUMP = [
-    "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist",
-    "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist",
-]
-
-PUBLICINFO_GUESSES = [
-    "PublicEffectiveUserSettings.plist",
-    "PublicEffectiveUserSettings2.plist",
-    "PublicEffectiveUserSettingsAlt.plist",
-    "PublicInfo.plist",
-    "PublicRestrictions.plist",
-    "PublicPasscodePolicy.plist",
-    "PublicWiFiSettings.plist",
-    "PublicVPNSettings.plist",
-    "PublicCalendarSettings.plist",
-    "PublicEmailSettings.plist",
-    "PublicExchangeSettings.plist",
-    "PublicLDAPSettings.plist",
-    "PublicCardDAVSettings.plist",
-    "PublicCertificates.plist",
-    "PublicCertPayload.plist",
-    "PublicPayloadManifest.plist",
-    "PublicPayloads.plist",
-    "PublicSettings.plist",
-    "PublicAccounts.plist",
-    "PublicRestrictions.plist",
-    "PublicTrust.plist",
-    "PublicRootCerts.plist",
-    "PublicWiFiNetworks.plist",
-    "PublicEffectiveUserSettings.plist.bak",
-    "PublicEffectiveUserSettings.cached.plist",
-    "PublicEffectiveUserSettings.default.plist",
-    ".PublicEffectiveUserSettings.plist",
-    "effectiveUserSettings.plist",
-    "EffectiveUserSettings.plist",
-    "EffectiveUserSettingsPublic.plist",
-]
-
-OTHER_READABLE_GUESSES = [
-    "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist.bak",
-    "/private/var/mobile/Library/Preferences/com.apple.Preferences.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.springboard.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.Accessibility.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.MobileGestalt.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.mobileactivationd.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.MobileDevice.plist",
-    "/private/var/mobile/Library/Preferences/com.apple.MobileContainerManager.plist",
-    "/private/var/mobile/Library/Preferences/ManagedPreferences.plist",
-    "/private/var/mobile/Library/ManagedPreferences/mobile/.GlobalPreferences.plist",
-    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.springboard.plist",
-    "/private/var/mobile/Library/ManagedPreferences/com.apple.springboard.plist",
-    "/private/var/mobile/Library/ManagedPreferences/.GlobalPreferences.plist",
-]
+PUBLICINFO = "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo"
 
 
-def dump_plist(path, max_show=120, max_bytes=200000):
-    """Read and parse plist; print structure."""
+def full_read(path):
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as f:
-            data = f.read(max_bytes)
+            data = f.read()
+        return data, size, 0
     except OSError as e:
-        print("  ERR errno=%d  %s" % (e.errno, path), flush=True)
-        return None
-    print("  OK size=%d  %s" % (size, path), flush=True)
-    if size > max_bytes:
-        print("  (truncated to %d bytes — actual %d)" % (max_bytes, size), flush=True)
+        return None, 0, e.errno
+
+
+def dump_nested(obj, indent=0, max_depth=4, max_items=80, label=""):
+    pad = "  " * indent
+    if indent > max_depth:
+        print("%s... (depth limit)" % pad, flush=True)
+        return
+    if isinstance(obj, dict):
+        print("%s{%s}: %d keys" % (pad, label, len(obj)), flush=True)
+        keys = sorted(obj.keys(), key=lambda x: str(x))
+        for k in keys[:max_items]:
+            v = obj[k]
+            if isinstance(v, (dict, list)):
+                print("%s  [%s]:" % (pad, k), flush=True)
+                dump_nested(v, indent + 2, max_depth, max_items)
+            else:
+                s = repr(v)
+                if len(s) > 120:
+                    s = s[:120] + "..."
+                print("%s  %s = %s" % (pad, k, s), flush=True)
+        if len(keys) > max_items:
+            print("%s  ... (%d more keys)" % (pad, len(keys) - max_items), flush=True)
+    elif isinstance(obj, list):
+        print("%s[%s]: %d items" % (pad, label, len(obj)), flush=True)
+        for i, v in enumerate(obj[:max_items]):
+            if isinstance(v, (dict, list)):
+                print("%s  [%d]:" % (pad, i), flush=True)
+                dump_nested(v, indent + 2, max_depth, max_items)
+            else:
+                s = repr(v)
+                if len(s) > 120:
+                    s = s[:120] + "..."
+                print("%s  [%d] = %s" % (pad, i, s), flush=True)
+        if len(obj) > max_items:
+            print("%s  ... (%d more items)" % (pad, len(obj) - max_items), flush=True)
+    else:
+        print("%s%r" % (pad, obj), flush=True)
+
+
+print("=" * 72, flush=True)
+print("v4.1 — PublicInfo files + deep parse + ManagedPreferences", flush=True)
+print("=" * 72, flush=True)
+
+print("\n[A] Read ALL 4 PublicInfo files", flush=True)
+try:
+    entries = sorted(os.listdir(PUBLICINFO))
+except OSError as e:
+    print("  listdir ERR %d — using hardcoded names" % e.errno, flush=True)
+    entries = ["MCMeta.plist", "NamespacedUserSettings.plist",
+               "PublicEffectiveUserSettings.plist", "Truth.plist"]
+
+for name in entries:
+    path = os.path.join(PUBLICINFO, name)
+    data, size, err = full_read(path)
+    print("\n" + "=" * 60, flush=True)
+    print("FILE: %s  (size=%d, err=%d)" % (name, size, err), flush=True)
+    print("=" * 60, flush=True)
+    if err:
+        print("  READ-ERR %d" % err, flush=True)
+        continue
+    print("  head: %r" % data[:24], flush=True)
 
     try:
         pl = plistlib.loads(data)
     except Exception as e:
         print("  parse fail: %r" % (e,), flush=True)
-        return None
+        continue
 
-    if not isinstance(pl, dict):
-        print("  top-level: %s (%r)" % (type(pl).__name__, pl), flush=True)
-        return pl
+    if isinstance(pl, dict):
+        print("  top-level: dict, %d keys" % len(pl), flush=True)
+    elif isinstance(pl, list):
+        print("  top-level: list, %d items" % len(pl), flush=True)
+    else:
+        print("  top-level: %r" % (pl,), flush=True)
+        continue
 
-    print("  top keys: %d" % len(pl), flush=True)
-    keys = sorted(pl.keys())
-    for i, k in enumerate(keys[:max_show]):
-        v = pl[k]
-        s = repr(v)
-        if len(s) > 100:
-            s = s[:100] + "..."
-        print("    %-50s = %s" % (k, s), flush=True)
-    if len(keys) > max_show:
-        print("    ... (%d more keys)" % (len(keys) - max_show), flush=True)
-    return pl
+    dump_nested(pl, indent=1, max_depth=5, max_items=100, label=name)
 
+print("\n" + "=" * 60, flush=True)
+print("[B] ManagedPreferences — MDM route", flush=True)
+print("=" * 60, flush=True)
 
-print("=" * 72, flush=True)
-print("v4.0 — parse readable plists + enumerate PublicInfo", flush=True)
-print("=" * 72, flush=True)
+MDM_PATHS = [
+    "/private/var/mobile/Library/ManagedPreferences",
+    "/private/var/mobile/Library/ManagedPreferences/mobile",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/.GlobalPreferences.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.springboard.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.Preferences.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.MobileSMS.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.wifi.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.MobileMail.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.Safari.plist",
+    "/private/var/mobile/Library/ManagedPreferences/mobile/com.apple.restrictions.plist",
+    "/private/var/mobile/Library/ManagedPreferences/.GlobalPreferences.plist",
+    "/private/var/mobile/Library/ManagedPreferences/com.apple.restrictions.plist",
+    "/private/var/mobile/Library/UserConfigurationProfiles/ProfileMetadata",
+    "/private/var/mobile/Library/UserConfigurationProfiles/EffectiveUserSettings",
+    "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo2",
+    "/private/var/mobile/Library/UserConfigurationProfiles/Public",
+    "/private/var/mobile/Library/ConfigurationProfiles",
+    "/private/var/mobile/Library/ConfigurationProfiles/PublicInfo",
+    "/private/var/mobile/Library/ConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist",
+]
 
-print("\n[A] Directory listing attempts", flush=True)
-for d in DIRS:
-    try:
-        st = os.stat(d)
-        is_d = os.path.isdir(d)
-        if not is_d:
-            print("  NOT-DIR  %s" % d, flush=True)
-            continue
-        try:
-            entries = sorted(os.listdir(d))
-            print("  ★LIST-OK  %s  (%d entries)" % (d, len(entries)), flush=True)
-            for e in entries[:50]:
-                print("      - %s" % e, flush=True)
-            if len(entries) > 50:
-                print("      ... (%d more)" % (len(entries) - 50), flush=True)
-        except OSError as e:
-            print("  LIST-ERR %d  %s" % (e.errno, d), flush=True)
-    except OSError as e:
-        print("  STAT-ERR %d  %s" % (e.errno, d), flush=True)
-
-print("\n[B] Dump readable plists (full parse)", flush=True)
-print("\n>>> .GlobalPreferences.plist", flush=True)
-dump_plist("/private/var/mobile/Library/Preferences/.GlobalPreferences.plist")
-
-print("\n>>> PublicEffectiveUserSettings.plist", flush=True)
-dump_plist("/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo/PublicEffectiveUserSettings.plist")
-
-print("\n[C] PublicInfo guesses", flush=True)
-base = "/private/var/mobile/Library/UserConfigurationProfiles/PublicInfo"
-for name in PUBLICINFO_GUESSES:
-    p = os.path.join(base, name)
+for p in MDM_PATHS:
     try:
         st = os.stat(p)
-        print("  HIT  size=%-8d %s" % (st.st_size, name), flush=True)
-        try:
-            with open(p, "rb") as f:
-                head = f.read(32)
-            print("      head: %r" % head, flush=True)
-        except OSError as e:
-            print("      READ-ERR %d" % e.errno, flush=True)
-    except OSError:
-        pass  # miss — silent
-
-print("\n[D] Other readable path guesses", flush=True)
-for p in OTHER_READABLE_GUESSES:
-    try:
-        st = os.stat(p)
-        print("  HIT  size=%-8d %s" % (st.st_size, p), flush=True)
-        try:
-            with open(p, "rb") as f:
-                head = f.read(16)
-            print("      head: %r" % head, flush=True)
-        except OSError as e:
-            print("      READ-ERR %d" % e.errno, flush=True)
+        if os.path.isdir(p):
+            try:
+                es = sorted(os.listdir(p))
+                print("  LIST-OK  DIR   %s  (%d)" % (p, len(es)), flush=True)
+                for e in es[:30]:
+                    print("      - %s" % e, flush=True)
+            except OSError as e:
+                print("  LIST-ERR %d  DIR  %s" % (e.errno, p), flush=True)
+        else:
+            try:
+                with open(p, "rb") as f:
+                    h = f.read(32)
+                print("  READ-OK  FILE size=%-8d %s  head=%r" % (st.st_size, p, h[:16]), flush=True)
+            except OSError as e:
+                print("  READ-ERR %d  FILE size=%-8d %s" % (e.errno, st.st_size, p), flush=True)
     except OSError:
         pass
+
+print("\n" + "=" * 60, flush=True)
+print("[C] Deep parse .GlobalPreferences", flush=True)
+print("=" * 60, flush=True)
+data, size, err = full_read("/private/var/mobile/Library/Preferences/.GlobalPreferences.plist")
+if data:
+    try:
+        pl = plistlib.loads(data)
+        for k in sorted(pl.keys()):
+            v = pl[k]
+            s = repr(v)
+            if len(s) > 150:
+                s = s[:150] + "..."
+            print("  %-52s = %s" % (k, s), flush=True)
+    except Exception as e:
+        print("  parse fail: %r" % (e,), flush=True)
 
 print("\n=== DONE ===", flush=True)
